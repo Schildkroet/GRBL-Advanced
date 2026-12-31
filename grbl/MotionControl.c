@@ -45,10 +45,13 @@
 // A positive move needs (total - state) correction steps, a negative move needs (state) steps.
 // NOTE: backlash_state is ahead of the machine, it includes all queued motions. The stepper module
 // tracks the executed state, which is used to resync after queued motions have been discarded.
+// NOTE: Everything is calculated per motor. On CoreXY machines X and Y are the motors A and B, because
+// the backlash is located in the drives: $140 = Motor A, $141 = Motor B.
 static float target_prev[N_AXIS] = {0.0};
-static int32_t backlash_total[N_LINEAR_AXIS];
-static int32_t backlash_state[N_LINEAR_AXIS];
-static int8_t backlash_dir[N_LINEAR_AXIS];      // Direction of last move. Seeds state, if backlash gets enabled
+static float motor_prev[N_AXIS] = {0.0};        // Motor position [mm], where direction was determined last
+static int32_t backlash_total[N_AXIS];
+static int32_t backlash_state[N_AXIS];
+static int8_t backlash_dir[N_AXIS];             // Direction of last move. Seeds state, if backlash gets enabled
 static uint8_t backlash_init = 0;
 static uint8_t backlash_sync_cnt = 0;           // Incremented on each resync
 
@@ -67,25 +70,64 @@ static PID_t pid;
 // Backlash of axis in steps. 0 if compensation is disabled.
 static int32_t MC_GetBacklashSteps(uint8_t axis)
 {
-#ifdef COREXY
-    // Not supported: Motor steps don't correspond to axis steps
-    (void)axis;
-    return 0;
-#else
     if(BIT_IS_FALSE(settings.flags_ext, BITFLAG_ENABLE_BACKLASH_COMP) || settings.backlash[axis] < 0.0001f)
     {
         return 0;
     }
 
     return lroundf(settings.backlash[axis] * settings.steps_per_mm[axis]);
+}
+
+
+// Position of motor [mm] for given axis position
+static float MC_GetMotorPosition(const float *pos, uint8_t motor)
+{
+#ifdef COREXY
+    if(motor == A_MOTOR)
+    {
+        return pos[X_AXIS] + pos[Y_AXIS];
+    }
+    else if(motor == B_MOTOR)
+    {
+        return pos[X_AXIS] - pos[Y_AXIS];
+    }
 #endif
+
+    return pos[motor];
+}
+
+
+// Position of motor in steps for given axis position. Must be rounded the same way as in the planner.
+static int32_t MC_GetMotorSteps(const float *pos, uint8_t motor)
+{
+#ifdef COREXY
+    if(motor == A_MOTOR || motor == B_MOTOR)
+    {
+        int32_t x = lroundf(pos[X_AXIS] * settings.steps_per_mm[X_AXIS]);
+        int32_t y = lroundf(pos[Y_AXIS] * settings.steps_per_mm[Y_AXIS]);
+
+        return (motor == A_MOTOR) ? (x + y) : (x - y);
+    }
+#endif
+
+    return lroundf(pos[motor] * settings.steps_per_mm[motor]);
+}
+
+
+// Get end position of a part of a move
+static void MC_GetPartTarget(const float *start, const float *target, float frac, float *part)
+{
+    for(uint8_t i = 0; i < N_AXIS; i++)
+    {
+        part[i] = (frac < 1.0f) ? (start[i] + (target[i] - start[i]) * frac) : target[i];
+    }
 }
 
 
 // Take over changed settings. Settings can only be changed while no motion is queued.
 static void MC_UpdateBacklashSettings(void)
 {
-    for(uint8_t i = 0; i < N_LINEAR_AXIS; i++)
+    for(uint8_t i = 0; i < N_AXIS; i++)
     {
         int32_t total = MC_GetBacklashSteps(i);
 
@@ -113,7 +155,7 @@ void MC_Init(void)
     if(backlash_init == 0)
     {
         // Real state is unknown after power-up. Assume same state as after homing.
-        MC_SetBacklashHomed((1 << N_LINEAR_AXIS) - 1);
+        MC_SetBacklashHomed((1 << N_AXIS) - 1);
         backlash_init = 1;
     }
 
@@ -139,8 +181,9 @@ void MC_SyncBacklashPosition(void)
     // Update target_prev
     System_ConvertArraySteps2Mpos(target_prev, sys_position);
 
-    for(uint8_t i = 0; i < N_LINEAR_AXIS; i++)
+    for(uint8_t i = 0; i < N_AXIS; i++)
     {
+        motor_prev[i] = MC_GetMotorPosition(target_prev, i);
         backlash_state[i] = Stepper_GetBacklashState(i);
     }
 
@@ -151,16 +194,29 @@ void MC_SyncBacklashPosition(void)
 // Set lash state of homed axes. Homing always ends with the pull-off motion away from the switch.
 void MC_SetBacklashHomed(uint8_t cycle_mask)
 {
-    for(uint8_t i = 0; i < N_LINEAR_AXIS; i++)
+    float pull_off[N_AXIS];
+
+    for(uint8_t i = 0; i < N_AXIS; i++)
     {
+        pull_off[i] = 0.0f;
+
         if(BIT_IS_TRUE(cycle_mask, BIT(i)))
         {
             // Homing in negative direction -> pull-off in positive direction
-            bool positive = BIT_IS_TRUE(settings.homing_dir_mask, BIT(i));
+            pull_off[i] = BIT_IS_TRUE(settings.homing_dir_mask, BIT(i)) ? 1.0f : -1.0f;
+        }
+    }
 
+    for(uint8_t i = 0; i < N_AXIS; i++)
+    {
+        float dir = MC_GetMotorPosition(pull_off, i);
+
+        // Motors which didn't move keep their state
+        if(dir != 0.0f)
+        {
             backlash_total[i] = MC_GetBacklashSteps(i);
-            backlash_state[i] = positive ? backlash_total[i] : 0;
-            backlash_dir[i] = positive ? 1 : -1;
+            backlash_state[i] = (dir > 0.0f) ? backlash_total[i] : 0;
+            backlash_dir[i] = (dir > 0.0f) ? 1 : -1;
             Stepper_SetBacklashState(i, backlash_state[i]);
         }
     }
@@ -248,41 +304,46 @@ void MC_Line(const float *target, const Planner_LineData_t *pl_data)
 
     uint8_t ret = PLAN_EMPTY_BLOCK;
     float start[N_AXIS];
-    int8_t dir[N_LINEAR_AXIS];
+    int8_t dir[N_AXIS];
     int32_t max_correction = 0;
     float seg_len = 0.0f;
 
     memcpy(start, target_prev, sizeof(start));
 
-    // Determine direction and outstanding correction of each axis
-    for(uint8_t i = 0; i < N_LINEAR_AXIS; i++)
+    // Determine direction and outstanding correction of each motor
+    for(uint8_t i = 0; i < N_AXIS; i++)
     {
-        float delta = target[i] - start[i];
-        int32_t delta_steps = lroundf(target[i] * settings.steps_per_mm[i]) - lroundf(start[i] * settings.steps_per_mm[i]);
+        // Very small moves (float noise) are summed up, because motor_prev is not updated.
+        float motor = MC_GetMotorPosition(target, i);
+        float delta = motor - motor_prev[i];
 
-        // Moves below one step still count, if they are clearly above float noise. Used to preload an axis.
-        if(delta_steps > 0 || (delta_steps == 0 && delta > BACKLASH_MIN_MOVE_MM))
+        dir[i] = 0;
+
+        if(fabsf(delta) > BACKLASH_MIN_MOVE_MM)
         {
-            dir[i] = 1;
+            dir[i] = (delta > 0.0f) ? 1 : -1;
         }
-        else if(delta_steps < 0 || (delta_steps == 0 && delta < -BACKLASH_MIN_MOVE_MM))
+
+#ifndef COREXY
+        // Every real step counts. Not on CoreXY, where steps may jitter due to rounding of X and Y.
+        int32_t delta_steps = MC_GetMotorSteps(target, i) - MC_GetMotorSteps(start, i);
+
+        if(delta_steps != 0)
         {
-            dir[i] = -1;
+            dir[i] = (delta_steps > 0) ? 1 : -1;
         }
-        else
-        {
-            dir[i] = 0;
-        }
+#endif
 
         if(dir[i] != 0)
         {
-            int32_t correction = (dir[i] > 0) ? (backlash_total[i] - backlash_state[i]) : backlash_state[i];
-
-            max_correction = max(max_correction, correction);
             backlash_dir[i] = dir[i];
+            motor_prev[i] = motor;
+
+            int32_t correction = (dir[i] > 0) ? (backlash_total[i] - backlash_state[i]) : backlash_state[i];
+            max_correction = max(max_correction, correction);
         }
 
-        seg_len += delta * delta;
+        seg_len += (target[i] - start[i]) * (target[i] - start[i]);
     }
     seg_len = sqrtf(seg_len);
 
@@ -295,14 +356,41 @@ void MC_Line(const float *target, const Planner_LineData_t *pl_data)
         n_calls++;
     }
 
+    float frac[BACKLASH_CORRECTION_SEGMENTS];
+    float part_target[N_AXIS];
+    uint8_t usable[BACKLASH_CORRECTION_SEGMENTS] = {0};  // Bitmask of motors, which can be corrected in this part
+    uint8_t usable_cnt[N_AXIS] = {0};
+    int32_t steps_prev[N_AXIS];
+
+    for(uint8_t i = 0; i < N_AXIS; i++)
+    {
+        steps_prev[i] = MC_GetMotorSteps(start, i);
+    }
+
+    // Correction must have the same direction as the steps of the part. Only CoreXY can have parts with
+    // a single step in opposite direction due to rounding.
+    for(uint8_t call_idx = 0; call_idx < n_calls; call_idx++)
+    {
+        frac[call_idx] = (call_idx < n_calls - 1) ? ((float)(call_idx + 1) * BACKLASH_SPLIT_SEGMENT_MM / seg_len) : 1.0f;
+        MC_GetPartTarget(start, target, frac[call_idx], part_target);
+
+        for(uint8_t i = 0; i < N_AXIS; i++)
+        {
+            int32_t steps = MC_GetMotorSteps(part_target, i);
+
+            if(dir[i] != 0 && (steps - steps_prev[i]) * dir[i] >= 0)
+            {
+                usable[call_idx] |= BIT(i);
+                usable_cnt[i]++;
+            }
+            steps_prev[i] = steps;
+        }
+    }
+
     uint8_t sync_cnt = backlash_sync_cnt;
-    float frac_prev = 0.0f;
 
     for(uint8_t call_idx = 0; call_idx < n_calls; call_idx++)
     {
-        float sub_target[N_AXIS];
-        float frac = 1.0f;
-
         if(call_idx > 0)
         {
             MC_WaitPlannerFree();
@@ -314,43 +402,33 @@ void MC_Line(const float *target, const Planner_LineData_t *pl_data)
             }
         }
 
-        memcpy(sub_target, target, sizeof(sub_target));
-
-        if(call_idx < n_calls - 1)
-        {
-            frac = (float)(call_idx + 1) * BACKLASH_SPLIT_SEGMENT_MM / seg_len;
-
-            for(uint8_t i = 0; i < N_AXIS; i++)
-            {
-                sub_target[i] = start[i] + (target[i] - start[i]) * frac;
-            }
-        }
+        MC_GetPartTarget(start, target, frac[call_idx], part_target);
 
         if(pl_data->condition & PL_COND_FLAG_INVERSE_TIME)
         {
             // Inverse time applies to the complete move. Scale to this part.
-            pl_data_new.feed_rate = pl_data->feed_rate / (frac - frac_prev);
+            pl_data_new.feed_rate = pl_data->feed_rate / (frac[call_idx] - ((call_idx > 0) ? frac[call_idx - 1] : 0.0f));
         }
-        frac_prev = frac;
 
-        for(uint8_t i = 0; i < N_LINEAR_AXIS; i++)
+        for(uint8_t i = 0; i < N_AXIS; i++)
         {
             int32_t correction = 0;
 
-            if(dir[i] != 0)
+            if(BIT_IS_TRUE(usable[call_idx], BIT(i)))
             {
-                // Last part always gets everything that is left
+                // Last usable part always gets everything that is left
                 correction = (dir[i] > 0) ? (backlash_total[i] - backlash_state[i]) : backlash_state[i];
-                correction /= (n_calls - call_idx);
+                correction /= usable_cnt[i];
                 correction *= dir[i];
+                usable_cnt[i]--;
             }
 
             backlash_state[i] += correction;
             pl_data_new.backlash_steps[i] = correction;
         }
 
-        ret = Planner_BufferLine(sub_target, &pl_data_new);
-        memcpy(target_prev, sub_target, sizeof(target_prev));
+        ret = Planner_BufferLine(part_target, &pl_data_new);
+        memcpy(target_prev, part_target, sizeof(target_prev));
     }
 
     // Plan and queue motion into planner buffer

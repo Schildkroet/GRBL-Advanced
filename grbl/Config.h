@@ -269,7 +269,7 @@
 // use fewer parts, but the complete correction is always applied within that one move.
 #define BACKLASH_CORRECTION_SEGMENTS            5
 #define BACKLASH_SPLIT_SEGMENT_MM               0.04f
-// Moves shorter than one step trigger the correction only above this distance (float noise).
+// Smaller moves are summed up, before they are detected as reversal (float noise).
 #define BACKLASH_MIN_MOVE_MM                    0.0005f
 
 

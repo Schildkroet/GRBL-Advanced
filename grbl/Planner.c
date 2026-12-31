@@ -128,8 +128,6 @@ uint8_t Planner_BufferLine(const float *target, const Planner_LineData_t *pl_dat
 #ifdef COREXY
     target_steps[A_MOTOR] = lroundf(target[A_MOTOR]*settings.steps_per_mm[A_MOTOR]);
     target_steps[B_MOTOR] = lroundf(target[B_MOTOR]*settings.steps_per_mm[B_MOTOR]);
-    block->steps[A_MOTOR] = labs((target_steps[X_AXIS]-position_steps[X_AXIS]) + (target_steps[Y_AXIS]-position_steps[Y_AXIS]));
-    block->steps[B_MOTOR] = labs((target_steps[X_AXIS]-position_steps[X_AXIS]) - (target_steps[Y_AXIS]-position_steps[Y_AXIS]));
 #endif
 
     for(idx = 0; idx < N_AXIS; idx++)
@@ -137,39 +135,32 @@ uint8_t Planner_BufferLine(const float *target, const Planner_LineData_t *pl_dat
         // Calculate target position in absolute steps, number of steps for each axis, and determine max step events.
         // Also, compute individual axes distance for move and prep unit vector calculations.
         // NOTE: Computes true distance from converted step values.
+        int32_t delta_steps;
+
 #ifdef COREXY
-        if(!(idx == A_MOTOR) && !(idx == B_MOTOR))
-        {
-            target_steps[idx] = lroundf(target[idx]*settings.steps_per_mm[idx]);
-            block->steps[idx] = labs(target_steps[idx]-position_steps[idx]);
-        }
-
-        block->step_event_count = max(block->step_event_count, block->steps[idx]);
-
         if(idx == A_MOTOR)
         {
-            delta_mm = (target_steps[X_AXIS]-position_steps[X_AXIS] + target_steps[Y_AXIS]-position_steps[Y_AXIS])/settings.steps_per_mm[idx];
+            delta_steps = (target_steps[X_AXIS]-position_steps[X_AXIS]) + (target_steps[Y_AXIS]-position_steps[Y_AXIS]);
         }
         else if(idx == B_MOTOR)
         {
-            delta_mm = (target_steps[X_AXIS]-position_steps[X_AXIS] - target_steps[Y_AXIS]+position_steps[Y_AXIS])/settings.steps_per_mm[idx];
+            delta_steps = (target_steps[X_AXIS]-position_steps[X_AXIS]) - (target_steps[Y_AXIS]-position_steps[Y_AXIS]);
         }
         else
-        {
-            delta_mm = (target_steps[idx] - position_steps[idx])/settings.steps_per_mm[idx];
-        }
-#else
-        target_steps[idx] = lroundf(target[idx]*settings.steps_per_mm[idx]);
-        if(idx < N_LINEAR_AXIS)
-        {
-            // Add backlash correction in whole steps, so rounding can't accumulate.
-            target_steps[idx] += pl_data->backlash_steps[idx];
-            block->backlash_steps[idx] = labs(pl_data->backlash_steps[idx]);
-        }
-        block->steps[idx] = labs(target_steps[idx]-position_steps[idx]);
-        block->step_event_count = max(block->step_event_count, block->steps[idx]);
-        delta_mm = (target_steps[idx] - position_steps[idx])/settings.steps_per_mm[idx];
 #endif
+        {
+            target_steps[idx] = lroundf(target[idx]*settings.steps_per_mm[idx]);
+            delta_steps = target_steps[idx] - position_steps[idx];
+        }
+
+        // Add backlash correction in whole steps, so rounding can't accumulate. Not part of the position.
+        delta_steps += pl_data->backlash_steps[idx];
+
+        block->steps[idx] = labs(delta_steps);
+        block->step_event_count = max(block->step_event_count, block->steps[idx]);
+        block->backlash_steps[idx] = min(labs(pl_data->backlash_steps[idx]), labs(delta_steps));
+        delta_mm = delta_steps/settings.steps_per_mm[idx];
+
         unit_vec[idx] = delta_mm; // Store unit vector numerator
 
         // Set direction bits. Bit enabled always means direction is negative.
@@ -283,14 +274,6 @@ uint8_t Planner_BufferLine(const float *target, const Planner_LineData_t *pl_dat
         // NOTE: The unit vector includes the backlash correction, because it is the real motor motion.
         memcpy(planner.previous_unit_vec, unit_vec, sizeof(unit_vec));  // pl.previous_unit_vec[] = unit_vec[]
         memcpy(planner.position, target_steps, sizeof(target_steps));   // pl.position[] = target_steps[]
-
-#ifndef COREXY
-        // Backlash correction is not part of the position
-        for(idx = 0; idx < N_LINEAR_AXIS; idx++)
-        {
-            planner.position[idx] -= pl_data->backlash_steps[idx];
-        }
-#endif
 
         // New block is all set. Update buffer head and next buffer head indices.
         block_buffer_head = next_buffer_head;

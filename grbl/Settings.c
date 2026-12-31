@@ -236,6 +236,8 @@ static void LoadDefaultSettings(void)
     settings.backlash[X_AXIS] = DEFAULT_X_BACKLASH;
     settings.backlash[Y_AXIS] = DEFAULT_Y_BACKLASH;
     settings.backlash[Z_AXIS] = DEFAULT_Z_BACKLASH;
+    settings.backlash[A_AXIS] = DEFAULT_A_BACKLASH;
+    settings.backlash[B_AXIS] = DEFAULT_B_BACKLASH;
 
     settings.tool_change = DEFAULT_TOOL_CHANGE_MODE;
     settings.tls_valid = 0;

@@ -64,7 +64,7 @@ float Stepper_GetRealtimeRate(void);
 
 void Stepper_Ovr(float ovr);
 
-// Executed backlash state of axis in steps (0 = negative side)
+// Executed backlash state of axis (CoreXY: motor) in steps (0 = negative side)
 int32_t Stepper_GetBacklashState(uint8_t axis);
 void Stepper_SetBacklashState(uint8_t axis, int32_t state);
 

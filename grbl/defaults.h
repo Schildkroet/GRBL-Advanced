@@ -57,6 +57,8 @@
     #define DEFAULT_X_BACKLASH                      0.01     // mm
     #define DEFAULT_Y_BACKLASH                      0.01     // mm
     #define DEFAULT_Z_BACKLASH                      0.01     // mm
+    #define DEFAULT_A_BACKLASH                      0.0      // °
+    #define DEFAULT_B_BACKLASH                      0.0      // °
 
     #define DEFAULT_SYSTEM_INVERT_MASK        0
     #define DEFAULT_STEPPING_INVERT_MASK      0

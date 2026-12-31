@@ -19,7 +19,7 @@ jobs:
 
     - name: Cache
       id: cache-1
-      uses: actions/cache@v3
+      uses: actions/cache@v6
       with:
         path: cache
         key: ${{ runner.os }}-arm-gnu-toolchain-13.2.rel1
@@ -39,7 +39,7 @@ jobs:
       run: make
 
     - name: Upload compiled binaries
-      uses: actions/upload-artifact@v5
+      uses: actions/upload-artifact@v7
       with: 
         name: GRBL-Advanced
         path: |

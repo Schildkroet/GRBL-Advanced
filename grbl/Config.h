@@ -56,7 +56,7 @@
 
 // Uncomment to use external I2C EEPROM
 #ifndef USE_EXT_EEPROM
-  #define USE_EXT_EEPROM                1 // false
+  #define USE_EXT_EEPROM                0 // false
 #endif
 
 

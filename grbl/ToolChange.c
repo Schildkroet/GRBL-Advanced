@@ -131,7 +131,10 @@ uint8_t TC_ProbeTLS(void)
     }
 
     // Move to XY position of TLS
-    System_ConvertArraySteps2Mpos(position, settings.tls_position);
+    // Settings_t is packed, so tls_position may be unaligned. Direct FPU access would cause a HardFault.
+    int32_t tls_steps[N_AXIS];
+    memcpy(tls_steps, settings.tls_position, sizeof(tls_steps));
+    System_ConvertArraySteps2Mpos(position, (const int32_t*)tls_steps);
     position[TOOL_LENGTH_OFFSET_AXIS] = 0.0;
 
     // Set-up planer

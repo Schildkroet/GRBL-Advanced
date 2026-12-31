@@ -31,6 +31,10 @@
 
 int main(void)
 {
+    // Use all 4 bits for preemption priority. Must be set before any interrupt is configured,
+    // otherwise NVIC_Init() assigns priority 0 to all interrupts.
+    NVIC_PriorityGroupConfig(NVIC_PriorityGroup_4);
+
     // Init formatted output
     Printf_Init();
 

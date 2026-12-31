@@ -10,7 +10,7 @@
 .SUFFIXES:
 #---------------------------------------------------------------------------------
 # Location of gcc-arm-none-eabi toolchain
-GCC_BASE	= 	/opt/gcc-arm-none-eabi-9-2020-q2-update/bin
+GCC_BASE	= 	/opt/arm-gnu-toolchain-13.2.Rel1-x86_64-arm-none-eabi/bin
 
 CC          =   ${GCC_BASE}/arm-none-eabi-gcc
 CXX         =   ${GCC_BASE}/arm-none-eabi-g++

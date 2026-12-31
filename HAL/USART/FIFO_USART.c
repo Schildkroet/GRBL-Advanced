@@ -28,21 +28,26 @@
  * The queue will hold QUEUE_ELEMENTS number of items before the
  * calls to FifoUsart_Insert fail.
  */
-#include <string.h>
 #include "FIFO_USART.h"
 #include "debug.h"
 
 
-static char FifoQueue[USART_NUM][2][QUEUE_SIZE];
-static uint8_t QueueIn[2][USART_NUM], QueueOut[2][USART_NUM];
-static uint32_t Count[USART_NUM] = {0};
+// Shared between ISR and main program
+static volatile char FifoQueue[USART_NUM][2][QUEUE_SIZE];
+// NOTE: Index type must be able to hold QUEUE_SIZE
+static volatile uint16_t QueueIn[2][USART_NUM], QueueOut[2][USART_NUM];
 
 
 void FifoUsart_Init(void)
 {
-    memset(QueueIn, 0, sizeof(QueueIn));
-    memset(QueueOut, 0, sizeof(QueueOut));
-    memset(Count, 0, sizeof(Count));
+    for(uint8_t dir = 0; dir < 2; dir++)
+    {
+        for(uint8_t i = 0; i < USART_NUM; i++)
+        {
+            QueueIn[dir][i] = 0;
+            QueueOut[dir][i] = 0;
+        }
+    }
 }
 
 
@@ -67,8 +72,6 @@ int8_t FifoUsart_Insert(uint8_t usart, uint8_t direction, char ch)
     FifoQueue[usart][direction][QueueIn[direction][usart]] = ch;
 
     QueueIn[direction][usart] = (QueueIn[direction][usart] + 1) % QUEUE_SIZE;
-
-    Count[usart]++;
 
     return 0; // No errors
 }
@@ -96,12 +99,11 @@ int8_t FifoUsart_Get(uint8_t usart, uint8_t direction, char *ch)
 
     QueueOut[direction][usart] = (QueueOut[direction][usart] + 1) % QUEUE_SIZE;
 
-    Count[usart]--;
-
     return 0; // No errors
 }
 
 
+// Returns number of free elements in receive queue
 uint32_t FifoUsart_Available(uint8_t usart)
 {
     if(usart >= USART_NUM) {
@@ -110,5 +112,9 @@ uint32_t FifoUsart_Available(uint8_t usart)
 		return 0xFFFFFFFF;
 	}
 
-    return (QUEUE_ELEMENTS - Count[usart]);
+    // Calculated from indices, since a shared counter could be corrupted by the ISR
+    uint16_t in = QueueIn[USART_DIR_RX][usart];
+    uint16_t out = QueueOut[USART_DIR_RX][usart];
+
+    return (QUEUE_ELEMENTS - ((in + QUEUE_SIZE - out) % QUEUE_SIZE));
 }

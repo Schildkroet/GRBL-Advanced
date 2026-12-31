@@ -354,6 +354,9 @@ uint8_t I2C_ReadByteArray(I2C_Peripheral_e i2c, uint8_t slave_addr, uint16_t reg
         if((EE_Timeout--) == 0) return 0xFF;
     }
 
+    /*!< Acknowledgement could still be disabled after an aborted reception */
+    I2C_AcknowledgeConfig(i2c_dev, ENABLE);
+
     /*!< Send START condition */
     I2C_GenerateSTART(i2c_dev, ENABLE);
 
@@ -448,7 +451,13 @@ uint8_t I2C_ReadByteArray(I2C_Peripheral_e i2c, uint8_t slave_addr, uint16_t reg
         EE_Timeout = EE_FLAG_TIMEOUT;
         while(I2C_GetFlagStatus(i2c_dev, I2C_FLAG_RXNE) == RESET)
         {
-            if((EE_Timeout--) == 0) return 0xFF;
+            if((EE_Timeout--) == 0)
+            {
+                /*!< Send STOP Condition */
+                I2C_GenerateSTOP(i2c_dev, ENABLE);
+
+                return 0xFF;
+            }
         }
 
         /*!< Read the byte received from the EEPROM */

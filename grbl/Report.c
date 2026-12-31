@@ -385,7 +385,10 @@ void Report_TLSParams(void)
 
     // Report in terms of machine position.
     Printf("[TLS:");
-    System_ConvertArraySteps2Mpos(print_position, settings.tls_position);
+    // Settings_t is packed, so tls_position may be unaligned. Direct FPU access would cause a HardFault.
+    int32_t tls_steps[N_AXIS];
+    memcpy(tls_steps, settings.tls_position, sizeof(tls_steps));
+    System_ConvertArraySteps2Mpos(print_position, (const int32_t*)tls_steps);
 
     for (uint8_t idx = 0; idx < N_LINEAR_AXIS; idx++)
     {

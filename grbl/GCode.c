@@ -120,7 +120,7 @@ uint8_t GC_ExecuteLine(const char *line)
     // Tracks G and M command words. Also used for modal group violations.
     uint32_t command_words = 0;
     // Tracks value words.
-    uint16_t value_words = 0;
+    uint32_t value_words = 0;
     uint8_t gc_parser_flags = GC_PARSER_NONE;
 
 
@@ -1069,7 +1069,11 @@ uint8_t GC_ExecuteLine(const char *line)
                 // [Q word missing]
                 return STATUS_GCODE_VALUE_WORD_MISSING;
             }
-            // TODO: Check validity of Q
+            if(gc_block.values.q <= 0.0)
+            {
+                // [Q must be positive, otherwise target depth is never reached]
+                return STATUS_GCODE_INVALID_TARGET;
+            }
             BIT_FALSE(value_words, BIT(WORD_Q));
         }
 
@@ -1111,6 +1115,20 @@ uint8_t GC_ExecuteLine(const char *line)
                 gc_block.values.xyz[idx] *= MM_PER_INCH;
             }
         }
+
+        // Canned drilling cycle: Retract plane (R) and peck depth (Q)
+        if (gc_block.modal.motion == MOTION_MODE_DRILL || gc_block.modal.motion == MOTION_MODE_DRILL_DWELL || gc_block.modal.motion == MOTION_MODE_DRILL_PECK || gc_block.modal.motion == MOTION_MODE_DRILL_BREAK)
+        {
+            gc_block.values.r *= MM_PER_INCH;
+            gc_block.values.q *= MM_PER_INCH;
+        }
+    }
+
+    // Lathe diameter mode (G7): Convert programmed X word to radius.
+    // NOTE: Must be done before offsets are applied, only the programmed value is a diameter.
+    if (BIT_IS_TRUE(settings.flags_ext, BITFLAG_LATHE_MODE) && (gc_block.modal.lathe_mode == LATHE_DIAMETER_MODE) && BIT_IS_TRUE(axis_words, BIT(X_AXIS)))
+    {
+        gc_block.values.xyz[X_AXIS] /= 2.0;
     }
 
     // [13. Cutter radius compensation ]: G41/42 NOT SUPPORTED. Error, if enabled while G53 is active.
@@ -1790,11 +1808,6 @@ uint8_t GC_ExecuteLine(const char *line)
     Planner_LineData_t *pl_data = &plan_data;
     memset(pl_data, 0, sizeof(Planner_LineData_t)); // Zero pl_data struct
 
-    if ((BIT_IS_TRUE(settings.flags_ext, BITFLAG_LATHE_MODE)) && gc_block.modal.lathe_mode == LATHE_DIAMETER_MODE)
-    {
-        gc_block.values.xyz[X_AXIS] /= 2.0;
-    }
-
     // Intercept jog commands and complete error checking for valid jog commands and execute.
     // NOTE: G-code parser state is not updated, except the position to ensure sequential jog
     // targets are computed correctly. The final parser position after a jog is updated in
@@ -2093,6 +2106,9 @@ uint8_t GC_ExecuteLine(const char *line)
     // [18. Set retract mode ]:
     gc_state.modal.retract = gc_block.modal.retract;
 
+    // [17.1 Set lathe diameter / radius mode ]: G7 / G8
+    gc_state.modal.lathe_mode = gc_block.modal.lathe_mode;
+
     // [19. Go to predefined position, Set G10, or Set axis offsets ]:
     switch(gc_block.non_modal_command)
     {
@@ -2169,13 +2185,14 @@ uint8_t GC_ExecuteLine(const char *line)
             else if (gc_state.modal.motion == MOTION_MODE_DRILL || gc_state.modal.motion == MOTION_MODE_DRILL_DWELL ||
                     gc_state.modal.motion == MOTION_MODE_DRILL_PECK || gc_state.modal.motion == MOTION_MODE_DRILL_BREAK)
             {
-                float xyz[N_AXIS] = {0.0};
-                float clear_z = gc_block.values.r + gc_state.coord_system[Z_AXIS] + gc_state.coord_offset[Z_AXIS];
+                float xyz[N_AXIS];
+                float clear_z = gc_block.values.r;
                 float delta_x = 0.0;
                 float delta_y = 0.0;
 
                 if(gc_state.modal.distance == DISTANCE_MODE_INCREMENTAL)
                 {
+                    // R is relative to current position, which already includes all offsets
                     clear_z += old_xyz[Z_AXIS];
                     gc_block.values.xyz[Z_AXIS] = clear_z + (gc_block.values.xyz[Z_AXIS] - old_xyz[Z_AXIS]);
 
@@ -2184,6 +2201,7 @@ uint8_t GC_ExecuteLine(const char *line)
                 }
                 else
                 {
+                    clear_z += gc_state.coord_system[Z_AXIS] + gc_state.coord_offset[Z_AXIS];
                     clear_z += gc_state.tool_length_offset_dynamic[TOOL_LENGTH_OFFSET_AXIS] + gc_state.tool_length_offset[TOOL_LENGTH_OFFSET_AXIS];
                 }
 
@@ -2193,23 +2211,30 @@ uint8_t GC_ExecuteLine(const char *line)
                     return STATUS_GCODE_INVALID_TARGET;
                 }
 
+                if(gc_state.modal.motion == MOTION_MODE_DRILL_PECK || gc_state.modal.motion == MOTION_MODE_DRILL_BREAK)
+                {
+                    // Peck depth must be big enough to change Z in float resolution, otherwise the cycle never ends
+                    float z_max = max(fabsf(clear_z), fabsf(gc_block.values.xyz[Z_AXIS]));
+                    if((z_max + gc_block.values.q) <= z_max)
+                    {
+                        return STATUS_GCODE_INVALID_TARGET;
+                    }
+                }
+
                 //-- [G81 - G83] --//
+
+                // Start from current position. Keeps all axes in place, which are not part of the cycle.
+                memcpy(xyz, old_xyz, N_AXIS*sizeof(float));
 
                 // 0. Check if old_z < clear_z
                 if(old_xyz[Z_AXIS] < clear_z)
                 {
                     // Move old_z to clear_z
-                    memcpy(xyz, old_xyz, N_AXIS*sizeof(float));
                     xyz[Z_AXIS] = clear_z;
 
                     // Set rapid motion condition flag.
                     pl_data->condition |= PL_COND_FLAG_RAPID_MOTION;
                     MC_Line(xyz, pl_data);
-                }
-                else
-                {
-                    // Reset z to old/current z
-                    xyz[Z_AXIS] = old_xyz[Z_AXIS];
                 }
 
                 if(gc_block.values.l == 0)
@@ -2220,6 +2245,12 @@ uint8_t GC_ExecuteLine(const char *line)
 
                 for(uint8_t repeat = 0; repeat < gc_block.values.l; repeat++)
                 {
+                    if(sys.abort)
+                    {
+                        // Bail, if system abort.
+                        return STATUS_OK;
+                    }
+
                     // 1. Rapid move to XY (XY)
                     xyz[X_AXIS] = gc_block.values.xyz[X_AXIS] + (delta_x*repeat);
                     xyz[Y_AXIS] = gc_block.values.xyz[Y_AXIS] + (delta_y*repeat);
@@ -2248,6 +2279,12 @@ uint8_t GC_ExecuteLine(const char *line)
                         //-- G83/73 --//
                         for(float curr_z = clear_z - gc_block.values.q; exit == 0; curr_z -= gc_block.values.q)
                         {
+                            if(sys.abort)
+                            {
+                                // Bail, if system abort.
+                                return STATUS_OK;
+                            }
+
                             // Check if target depth exceeds final depth
                             if(curr_z <= gc_block.values.xyz[Z_AXIS])
                             {

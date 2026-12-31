@@ -21,6 +21,8 @@
 
 #define M24C0X_PAGE_SIZE        16
 
+#define M24C0X_MAX_RETRIES      4
+
 #define WP_DISABLE              0
 #define WP_ENABLE               1
 
@@ -54,15 +56,14 @@ void M24C0X_Init(void)
 
 uint8_t M24C0X_ReadByte(uint16_t addr)
 {
-    uint8_t slave_adr = M24C0X_ADDRESS;
+    uint8_t data = 0xFF;
 
-    if(addr > UINT8_MAX)
+    if(!M24C0X_ReadByteArray(addr, &data, 1))
     {
-        // If address is bigger than 255 (8 Bit), upper address bits (A8, A9, A10) are coded into slave address (up to 2KB, bigger EEPROMs use 2 Bytes for addressing)
-        slave_adr |=  0x0E & (addr>>7);
+        return 0xFF;
     }
 
-    return I2C_ReadByte(M24C0X_I2C, slave_adr, addr);
+    return data;
 }
 
 
@@ -86,6 +87,7 @@ uint8_t M24C0X_WriteByte(uint16_t addr, uint8_t data)
 }
 
 
+// Returns 1 on success, 0 if EEPROM could not be read
 uint8_t M24C0X_ReadByteArray(uint16_t addr, uint8_t *pData, uint16_t len)
 {
     uint8_t slave_adr = M24C0X_ADDRESS;
@@ -96,28 +98,37 @@ uint8_t M24C0X_ReadByteArray(uint16_t addr, uint8_t *pData, uint16_t len)
         slave_adr |=  0x0E & (addr>>7);
     }
 
-    I2C_ReadByteArray(M24C0X_I2C, slave_adr, addr, pData, len);
+    for(uint8_t i = 0; i < M24C0X_MAX_RETRIES; i++)
+    {
+        if(I2C_ReadByteArray(M24C0X_I2C, slave_adr, addr, pData, len) == 0)
+        {
+            return 1;
+        }
 
-    return 1;
+        // EEPROM may be busy (write takes up to 5ms)
+        Delay_ms(2);
+    }
+
+    return 0;
 }
 
 
+// Returns 0 on success
 uint8_t M24C0X_WriteByteArray(uint16_t addr, uint8_t *pData, uint16_t len)
 {
     uint8_t ret = 0;
     uint16_t bytes2write = len;
     uint16_t remainingBytes = len;
     uint16_t bytesWritten = 0;
-    uint8_t timeout = 0;
-
-    uint8_t slave_adr = M24C0X_ADDRESS;
-
 
     // Disable write protection
     M24C0X_WriteProtection(WP_DISABLE);
 
     while(remainingBytes)
     {
+        uint8_t timeout = 0;
+        uint8_t slave_adr = M24C0X_ADDRESS;
+
         bytes2write = remainingBytes;
 
         if(addr > UINT8_MAX)
@@ -139,20 +150,17 @@ uint8_t M24C0X_WriteByteArray(uint16_t addr, uint8_t *pData, uint16_t len)
         }
 
         // If eeprom is busy (write takes up to 5ms), try again until success or timeout
-        while((ret = I2C_WriteByteArray(M24C0X_I2C, slave_adr, addr, &pData[bytesWritten], bytes2write)) && (timeout < 4))
+        while((ret = I2C_WriteByteArray(M24C0X_I2C, slave_adr, addr, &pData[bytesWritten], bytes2write)) && (timeout < M24C0X_MAX_RETRIES))
         {
             Delay_ms(1);
             timeout++;
         }
 
-        if(timeout >= 7)
+        if(ret != 0)
         {
             // Failed to write
-            return 1;
+            break;
         }
-
-        // Reset timeout
-        timeout = 0;
 
         remainingBytes -= bytes2write;
         bytesWritten += bytes2write;
@@ -164,7 +172,7 @@ uint8_t M24C0X_WriteByteArray(uint16_t addr, uint8_t *pData, uint16_t len)
     // Enable write protection
     M24C0X_WriteProtection(WP_ENABLE);
 
-    return 0;
+    return ret;
 }
 
 

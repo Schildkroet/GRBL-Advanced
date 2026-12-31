@@ -261,6 +261,9 @@ void SysTick_Handler(void)
         System_PinChangeISR();
     }
 
+    // Disable stepper drivers after idle lock time
+    Stepper_IdleLockTick();
+
     gMillis++;
 
     if(gMillis%16 == 0)

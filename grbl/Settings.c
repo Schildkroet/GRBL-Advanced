@@ -35,8 +35,17 @@
 #include <string.h>
 
 
-static void WriteGlobalSettings(void);
+#define SETTINGS_READ_RETRIES       3
+
+// Result of reading global settings
+#define SETTINGS_READ_OK            0
+#define SETTINGS_READ_INVALID       1   // Wrong version or checksum
+#define SETTINGS_READ_IO_ERROR      2   // NVM not accessible
+
+
+static uint8_t WriteGlobalSettings(void);
 static uint8_t ReadGlobalSettings(void);
+static void LoadDefaultSettings(void);
 
 
 Settings_t settings;
@@ -47,7 +56,21 @@ void Settings_Init(void)
 {
     Nvm_Init();
 
-    if (!ReadGlobalSettings())
+    uint8_t ret = SETTINGS_READ_INVALID;
+
+    // Read multiple times, so that a single bad transfer does not wipe all settings
+    for (uint8_t i = 0; (i < SETTINGS_READ_RETRIES) && (ret != SETTINGS_READ_OK); i++)
+    {
+        ret = ReadGlobalSettings();
+    }
+
+    if (ret == SETTINGS_READ_IO_ERROR)
+    {
+        // NVM can't be read. Use defaults, but don't overwrite stored data, because it may be still valid.
+        Report_StatusMessage(STATUS_SETTING_READ_FAIL);
+        LoadDefaultSettings();
+    }
+    else if (ret != SETTINGS_READ_OK)
     {
         Report_StatusMessage(STATUS_SETTING_READ_FAIL);
         // Force restore all EEPROM data.
@@ -60,6 +83,168 @@ void Settings_Init(void)
 }
 
 
+// Loads default values into settings struct (RAM only).
+static void LoadDefaultSettings(void)
+{
+    settings.input_invert_mask = DEFAULT_SYSTEM_INVERT_MASK;
+    settings.stepper_idle_lock_time = DEFAULT_STEPPER_IDLE_LOCK_TIME;
+    settings.step_invert_mask = DEFAULT_STEPPING_INVERT_MASK;
+    settings.dir_invert_mask = DEFAULT_DIRECTION_INVERT_MASK;
+    settings.status_report_mask = DEFAULT_STATUS_REPORT_MASK;
+    settings.junction_deviation = DEFAULT_JUNCTION_DEVIATION;
+    settings.arc_tolerance = DEFAULT_ARC_TOLERANCE;
+
+    settings.rpm_max = DEFAULT_SPINDLE_RPM_MAX;
+    settings.rpm_min = DEFAULT_SPINDLE_RPM_MIN;
+    settings.enc_ppr = DEFAULT_ENCODER_PULSES_PER_REV;
+
+    settings.homing_dir_mask = DEFAULT_HOMING_DIR_MASK;
+    settings.homing_feed_rate = DEFAULT_HOMING_FEED_RATE;
+    settings.homing_seek_rate = DEFAULT_HOMING_SEEK_RATE;
+    settings.homing_debounce_delay = DEFAULT_HOMING_DEBOUNCE_DELAY;
+    settings.homing_pulloff = DEFAULT_HOMING_PULLOFF;
+
+    // Flags
+    settings.flags = 0;
+    if (DEFAULT_REPORT_INCHES)
+    {
+        settings.flags |= BITFLAG_REPORT_INCHES;
+    }
+    if (DEFAULT_LASER_MODE)
+    {
+        settings.flags |= BITFLAG_LASER_MODE;
+    }
+    if (DEFAULT_INVERT_ST_ENABLE)
+    {
+        settings.flags |= BITFLAG_INVERT_ST_ENABLE;
+    }
+    if (DEFAULT_HARD_LIMIT_ENABLE)
+    {
+        settings.flags |= BITFLAG_HARD_LIMIT_ENABLE;
+    }
+    if (DEFAULT_HOMING_ENABLE)
+    {
+        settings.flags |= BITFLAG_HOMING_ENABLE;
+    }
+    if (DEFAULT_SOFT_LIMIT_ENABLE)
+    {
+        settings.flags |= BITFLAG_SOFT_LIMIT_ENABLE;
+    }
+    if (DEFAULT_INVERT_LIMIT_PINS)
+    {
+        settings.flags |= BITFLAG_INVERT_LIMIT_PINS;
+    }
+    if (DEFAULT_INVERT_PROBE_PIN)
+    {
+        settings.flags |= BITFLAG_INVERT_PROBE_PIN;
+    }
+
+    // flags_ext
+    settings.flags_ext = 0;
+    if (DEFAULT_LATHE_MODE)
+    {
+        settings.flags_ext |= BITFLAG_LATHE_MODE;
+    }
+    if (BUFFER_SYNC_DURING_EEPROM_WRITE)
+    {
+        settings.flags_ext |= BITFLAG_BUFFER_SYNC_NVM_WRITE;
+    }
+    if (DEFAULT_ENABLE_M7)
+    {
+        settings.flags_ext |= BITFLAG_ENABLE_M7;
+    }
+    if (HARD_LIMIT_FORCE_STATE_CHECK)
+    {
+        settings.flags_ext |= BITFLAG_FORCE_HARD_LIMIT_CHECK;
+    }
+    if (ENABLE_BACKLASH_COMPENSATION)
+    {
+        settings.flags_ext |= BITFLAG_ENABLE_BACKLASH_COMP;
+    }
+    if (USE_MULTI_AXIS)
+    {
+        settings.flags_ext |= BITFLAG_ENABLE_MULTI_AXIS;
+    }
+    if (HOMING_INIT_LOCK)
+    {
+        settings.flags_ext |= BITFLAG_HOMING_INIT_LOCK;
+    }
+    if (HOMING_FORCE_SET_ORIGIN)
+    {
+        settings.flags_ext |= BITFLAG_HOMING_FORCE_SET_ORIGIN;
+    }
+    if (FORCE_INITIALIZATION_ALARM)
+    {
+        settings.flags_ext |= BITFLAG_FORCE_INITIALIZATION_ALARM;
+    }
+    if (CHECK_LIMITS_AT_INIT)
+    {
+        settings.flags_ext |= BITFLAG_CHECK_LIMITS_AT_INIT;
+    }
+
+    // Flags report
+    settings.flags_report = 0;
+    if (DEFAULT_REPORT_FIELD_BUFFER_STATE)
+    {
+        settings.flags_report |= BITFLAG_REPORT_FIELD_BUFFER_STATE;
+    }
+    if (DEFAULT_REPORT_FIELD_PIN_STATE)
+    {
+        settings.flags_report |= BITFLAG_REPORT_FIELD_PIN_STATE;
+    }
+    if (DEFAULT_REPORT_FIELD_CURRENT_FEED_SPEED)
+    {
+        settings.flags_report |= BITFLAG_REPORT_FIELD_CUR_FEED_SPEED;
+    }
+    if (DEFAULT_REPORT_FIELD_WORK_COORD_OFFSET)
+    {
+        settings.flags_report |= BITFLAG_REPORT_FIELD_WORK_COORD_OFFSET;
+    }
+    if (DEFAULT_REPORT_FIELD_OVERRIDES)
+    {
+        settings.flags_report |= BITFLAG_REPORT_FIELD_OVERRIDES;
+    }
+    if (DEFAULT_REPORT_FIELD_LINE_NUMBERS)
+    {
+        settings.flags_report |= BITFLAG_REPORT_FIELD_LINE_NUMBERS;
+    }
+
+    settings.steps_per_mm[X_AXIS] = DEFAULT_X_STEPS_PER_MM;
+    settings.steps_per_mm[Y_AXIS] = DEFAULT_Y_STEPS_PER_MM;
+    settings.steps_per_mm[Z_AXIS] = DEFAULT_Z_STEPS_PER_MM;
+    settings.steps_per_mm[A_AXIS] = DEFAULT_A_STEPS_PER_DEG;
+    settings.steps_per_mm[B_AXIS] = DEFAULT_B_STEPS_PER_DEG;
+
+    settings.max_rate[X_AXIS] = DEFAULT_X_MAX_RATE;
+    settings.max_rate[Y_AXIS] = DEFAULT_Y_MAX_RATE;
+    settings.max_rate[Z_AXIS] = DEFAULT_Z_MAX_RATE;
+    settings.max_rate[A_AXIS] = DEFAULT_A_MAX_RATE;
+    settings.max_rate[B_AXIS] = DEFAULT_B_MAX_RATE;
+
+    settings.acceleration[X_AXIS] = DEFAULT_X_ACCELERATION;
+    settings.acceleration[Y_AXIS] = DEFAULT_Y_ACCELERATION;
+    settings.acceleration[Z_AXIS] = DEFAULT_Z_ACCELERATION;
+    settings.acceleration[A_AXIS] = DEFAULT_A_ACCELERATION;
+    settings.acceleration[B_AXIS] = DEFAULT_B_ACCELERATION;
+
+    settings.max_travel[X_AXIS] = (-DEFAULT_X_MAX_TRAVEL);
+    settings.max_travel[Y_AXIS] = (-DEFAULT_Y_MAX_TRAVEL);
+    settings.max_travel[Z_AXIS] = (-DEFAULT_Z_MAX_TRAVEL);
+    settings.max_travel[A_AXIS] = (-DEFAULT_A_MAX_TRAVEL);
+    settings.max_travel[B_AXIS] = (-DEFAULT_B_MAX_TRAVEL);
+
+    settings.backlash[X_AXIS] = DEFAULT_X_BACKLASH;
+    settings.backlash[Y_AXIS] = DEFAULT_Y_BACKLASH;
+    settings.backlash[Z_AXIS] = DEFAULT_Z_BACKLASH;
+
+    settings.tool_change = DEFAULT_TOOL_CHANGE_MODE;
+    settings.tls_valid = 0;
+    settings.tls_position[X_AXIS] = 0;
+    settings.tls_position[Y_AXIS] = 0;
+    settings.tls_position[Z_AXIS] = 0;
+}
+
+
 // Method to restore EEPROM-saved Grbl global settings back to defaults.
 void Settings_Restore(const uint8_t restore_flag)
 {
@@ -68,163 +253,7 @@ void Settings_Restore(const uint8_t restore_flag)
 
     if (restore_flag & SETTINGS_RESTORE_DEFAULTS)
     {
-        settings.input_invert_mask = DEFAULT_SYSTEM_INVERT_MASK;
-        settings.stepper_idle_lock_time = DEFAULT_STEPPER_IDLE_LOCK_TIME;
-        settings.step_invert_mask = DEFAULT_STEPPING_INVERT_MASK;
-        settings.dir_invert_mask = DEFAULT_DIRECTION_INVERT_MASK;
-        settings.status_report_mask = DEFAULT_STATUS_REPORT_MASK;
-        settings.junction_deviation = DEFAULT_JUNCTION_DEVIATION;
-        settings.arc_tolerance = DEFAULT_ARC_TOLERANCE;
-
-        settings.rpm_max = DEFAULT_SPINDLE_RPM_MAX;
-        settings.rpm_min = DEFAULT_SPINDLE_RPM_MIN;
-        settings.enc_ppr = DEFAULT_ENCODER_PULSES_PER_REV;
-
-        settings.homing_dir_mask = DEFAULT_HOMING_DIR_MASK;
-        settings.homing_feed_rate = DEFAULT_HOMING_FEED_RATE;
-        settings.homing_seek_rate = DEFAULT_HOMING_SEEK_RATE;
-        settings.homing_debounce_delay = DEFAULT_HOMING_DEBOUNCE_DELAY;
-        settings.homing_pulloff = DEFAULT_HOMING_PULLOFF;
-
-        // Flags
-        settings.flags = 0;
-        if (DEFAULT_REPORT_INCHES)
-        {
-            settings.flags |= BITFLAG_REPORT_INCHES;
-        }
-        if (DEFAULT_LASER_MODE)
-        {
-            settings.flags |= BITFLAG_LASER_MODE;
-        }
-        if (DEFAULT_INVERT_ST_ENABLE)
-        {
-            settings.flags |= BITFLAG_INVERT_ST_ENABLE;
-        }
-        if (DEFAULT_HARD_LIMIT_ENABLE)
-        {
-            settings.flags |= BITFLAG_HARD_LIMIT_ENABLE;
-        }
-        if (DEFAULT_HOMING_ENABLE)
-        {
-            settings.flags |= BITFLAG_HOMING_ENABLE;
-        }
-        if (DEFAULT_SOFT_LIMIT_ENABLE)
-        {
-            settings.flags |= BITFLAG_SOFT_LIMIT_ENABLE;
-        }
-        if (DEFAULT_INVERT_LIMIT_PINS)
-        {
-            settings.flags |= BITFLAG_INVERT_LIMIT_PINS;
-        }
-        if (DEFAULT_INVERT_PROBE_PIN)
-        {
-            settings.flags |= BITFLAG_INVERT_PROBE_PIN;
-        }
-
-        // flags_ext
-        settings.flags_ext = 0;
-        if (DEFAULT_LATHE_MODE)
-        {
-            settings.flags_ext |= BITFLAG_LATHE_MODE;
-        }
-        if (BUFFER_SYNC_DURING_EEPROM_WRITE)
-        {
-            settings.flags_ext |= BITFLAG_BUFFER_SYNC_NVM_WRITE;
-        }
-        if (DEFAULT_ENABLE_M7)
-        {
-            settings.flags_ext |= BITFLAG_ENABLE_M7;
-        }
-        if (HARD_LIMIT_FORCE_STATE_CHECK)
-        {
-            settings.flags_ext |= BITFLAG_FORCE_HARD_LIMIT_CHECK;
-        }
-        if (ENABLE_BACKLASH_COMPENSATION)
-        {
-            settings.flags_ext |= BITFLAG_ENABLE_BACKLASH_COMP;
-        }
-        if (USE_MULTI_AXIS)
-        {
-            settings.flags_ext |= BITFLAG_ENABLE_MULTI_AXIS;
-        }
-        if (HOMING_INIT_LOCK)
-        {
-            settings.flags_ext |= BITFLAG_HOMING_INIT_LOCK;
-        }
-        if (HOMING_FORCE_SET_ORIGIN)
-        {
-            settings.flags_ext |= BITFLAG_HOMING_FORCE_SET_ORIGIN;
-        }
-        if (FORCE_INITIALIZATION_ALARM)
-        {
-            settings.flags_ext |= BITFLAG_FORCE_INITIALIZATION_ALARM;
-        }
-        if (CHECK_LIMITS_AT_INIT)
-        {
-            settings.flags_ext |= BITFLAG_CHECK_LIMITS_AT_INIT;
-        }
-
-        // Flags report
-        settings.flags_report = 0;
-        if (DEFAULT_REPORT_FIELD_BUFFER_STATE)
-        {
-            settings.flags_report |= BITFLAG_REPORT_FIELD_BUFFER_STATE;
-        }
-        if (DEFAULT_REPORT_FIELD_PIN_STATE)
-        {
-            settings.flags_report |= BITFLAG_REPORT_FIELD_PIN_STATE;
-        }
-        if (DEFAULT_REPORT_FIELD_CURRENT_FEED_SPEED)
-        {
-            settings.flags_report |= BITFLAG_REPORT_FIELD_CUR_FEED_SPEED;
-        }
-        if (DEFAULT_REPORT_FIELD_WORK_COORD_OFFSET)
-        {
-            settings.flags_report |= BITFLAG_REPORT_FIELD_WORK_COORD_OFFSET;
-        }
-        if (DEFAULT_REPORT_FIELD_OVERRIDES)
-        {
-            settings.flags_report |= BITFLAG_REPORT_FIELD_OVERRIDES;
-        }
-        if (DEFAULT_REPORT_FIELD_LINE_NUMBERS)
-        {
-            settings.flags_report |= BITFLAG_REPORT_FIELD_LINE_NUMBERS;
-        }
-
-        settings.steps_per_mm[X_AXIS] = DEFAULT_X_STEPS_PER_MM;
-        settings.steps_per_mm[Y_AXIS] = DEFAULT_Y_STEPS_PER_MM;
-        settings.steps_per_mm[Z_AXIS] = DEFAULT_Z_STEPS_PER_MM;
-        settings.steps_per_mm[A_AXIS] = DEFAULT_A_STEPS_PER_DEG;
-        settings.steps_per_mm[B_AXIS] = DEFAULT_B_STEPS_PER_DEG;
-
-        settings.max_rate[X_AXIS] = DEFAULT_X_MAX_RATE;
-        settings.max_rate[Y_AXIS] = DEFAULT_Y_MAX_RATE;
-        settings.max_rate[Z_AXIS] = DEFAULT_Z_MAX_RATE;
-        settings.max_rate[A_AXIS] = DEFAULT_A_MAX_RATE;
-        settings.max_rate[B_AXIS] = DEFAULT_B_MAX_RATE;
-
-        settings.acceleration[X_AXIS] = DEFAULT_X_ACCELERATION;
-        settings.acceleration[Y_AXIS] = DEFAULT_Y_ACCELERATION;
-        settings.acceleration[Z_AXIS] = DEFAULT_Z_ACCELERATION;
-        settings.acceleration[A_AXIS] = DEFAULT_A_ACCELERATION;
-        settings.acceleration[B_AXIS] = DEFAULT_B_ACCELERATION;
-
-        settings.max_travel[X_AXIS] = (-DEFAULT_X_MAX_TRAVEL);
-        settings.max_travel[Y_AXIS] = (-DEFAULT_Y_MAX_TRAVEL);
-        settings.max_travel[Z_AXIS] = (-DEFAULT_Z_MAX_TRAVEL);
-        settings.max_travel[A_AXIS] = (-DEFAULT_A_MAX_TRAVEL);
-        settings.max_travel[B_AXIS] = (-DEFAULT_B_MAX_TRAVEL);
-
-        settings.backlash[X_AXIS] = DEFAULT_X_BACKLASH;
-        settings.backlash[Y_AXIS] = DEFAULT_Y_BACKLASH;
-        settings.backlash[Z_AXIS] = DEFAULT_Z_BACKLASH;
-
-        settings.tool_change = DEFAULT_TOOL_CHANGE_MODE;
-        settings.tls_valid = 0;
-        settings.tls_position[X_AXIS] = 0;
-        settings.tls_position[Y_AXIS] = 0;
-        settings.tls_position[Z_AXIS] = 0;
-
+        LoadDefaultSettings();
         WriteGlobalSettings();
     }
 
@@ -331,9 +360,8 @@ uint8_t Settings_ReadStartupLine(uint8_t n, char *line)
     uint32_t addr = n*(STARTUP_LINE_LEN+1)+EEPROM_ADDR_STARTUP_BLOCK;
     if(!(Nvm_Read((uint8_t*)line, addr, STARTUP_LINE_LEN)))
     {
-        // Reset line with default value
+        // Read failed. Don't overwrite stored line, because it may be still valid.
         line[0] = 0;
-        Settings_StoreStartupLine(n, line);
 
         return false;
     }
@@ -381,9 +409,8 @@ uint8_t Settings_ReadBuildInfo(char *line)
 {
     if(!(Nvm_Read((uint8_t*)line, EEPROM_ADDR_BUILD_INFO, STARTUP_LINE_LEN)))
     {
-        // Reset line with default value
+        // Read failed. Don't overwrite stored line, because it may be still valid.
         line[0] = 0;
-        Settings_StoreBuildInfo(line);
 
         return false;
     }
@@ -398,15 +425,16 @@ uint8_t Settings_ReadCoordData(uint8_t coord_select, float *coord_data)
     uint32_t addr = coord_select*(sizeof(float)*N_AXIS+1) + EEPROM_ADDR_PARAMETERS;
     if(!(Nvm_Read((uint8_t*)coord_data, addr, sizeof(float)*N_AXIS)))
     {
-        // Reset with default zero vector
+        // Read failed. Don't overwrite stored data, because it may be still valid.
         memset(coord_data, 0, sizeof(float) * N_AXIS);
-        Settings_WriteCoordData(coord_select, coord_data);
 
         return false;
     }
     uint8_t crc = CRC_CalculateCRC8((const uint8_t *)coord_data, sizeof(float)*N_AXIS);
     if (crc != Nvm_ReadByte(addr + (sizeof(float) * N_AXIS)))
     {
+        // Never use corrupted offsets
+        memset(coord_data, 0, sizeof(float) * N_AXIS);
         return false;
     }
 
@@ -781,9 +809,12 @@ uint8_t Settings_StoreGlobalSetting(uint8_t parameter, float value)
         }
     }
 
-    WriteGlobalSettings();
+    if (WriteGlobalSettings() != 0)
+    {
+        return STATUS_SETTING_WRITE_FAIL;
+    }
 
-    return 0;
+    return STATUS_OK;
 }
 
 
@@ -882,41 +913,48 @@ uint8_t Settings_GetLimitPinMask(uint8_t axis_idx)
 
 // Method to store Grbl global settings struct and version number into EEPROM
 // NOTE: This function can only be called in IDLE state.
-static void WriteGlobalSettings(void)
+// Returns 0 on success.
+static uint8_t WriteGlobalSettings(void)
 {
-    Nvm_WriteByte(0, SETTINGS_VERSION);
-    Nvm_Write(EEPROM_ADDR_GLOBAL, (uint8_t *)&settings, sizeof(Settings_t));
+    const uint8_t version = SETTINGS_VERSION;
+    const uint8_t crc = CRC_CalculateCRC8((const uint8_t *)&settings, sizeof(settings));
+    uint8_t ret = 0;
 
-    uint8_t crc = CRC_CalculateCRC8((const uint8_t *)&settings, sizeof(settings));
-    Nvm_WriteByte(EEPROM_ADDR_GLOBAL_CRC, crc);
+    ret |= Nvm_Write(EEPROM_ADDR_VERSION, &version, 1);
+    ret |= Nvm_Write(EEPROM_ADDR_GLOBAL, (uint8_t *)&settings, sizeof(Settings_t));
+    ret |= Nvm_Write(EEPROM_ADDR_GLOBAL_CRC, &crc, 1);
 
     Nvm_Update();
+
+    return ret;
 }
 
 
 // Reads Grbl global settings struct from EEPROM.
 static uint8_t ReadGlobalSettings(void)
 {
+    uint8_t version = 0;
+    uint8_t crc = 0;
+
     // Check version-byte of eeprom
-    uint8_t version = Nvm_ReadByte(EEPROM_ADDR_VERSION);
-
-    if (version == SETTINGS_VERSION)
+    if (!Nvm_Read(&version, EEPROM_ADDR_VERSION, 1))
     {
-        // Read settings-record and check checksum
-        if (!(Nvm_Read((uint8_t *)&settings, EEPROM_ADDR_GLOBAL, sizeof(Settings_t))))
-        {
-            return false;
-        }
-        uint8_t crc = CRC_CalculateCRC8((const uint8_t *)&settings, sizeof(settings));
-        if (crc != Nvm_ReadByte(EEPROM_ADDR_GLOBAL_CRC))
-        {
-            return false;
-        }
+        return SETTINGS_READ_IO_ERROR;
     }
-    else
+    if (version != SETTINGS_VERSION)
     {
-        return false;
+        return SETTINGS_READ_INVALID;
     }
 
-    return true;
+    // Read settings-record and check checksum
+    if (!Nvm_Read((uint8_t *)&settings, EEPROM_ADDR_GLOBAL, sizeof(Settings_t)) || !Nvm_Read(&crc, EEPROM_ADDR_GLOBAL_CRC, 1))
+    {
+        return SETTINGS_READ_IO_ERROR;
+    }
+    if (crc != CRC_CalculateCRC8((const uint8_t *)&settings, sizeof(settings)))
+    {
+        return SETTINGS_READ_INVALID;
+    }
+
+    return SETTINGS_READ_OK;
 }

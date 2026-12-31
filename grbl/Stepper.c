@@ -187,6 +187,9 @@ static Stepper_Block_t *st_prep_block;  // Pointer to the stepper block data bei
 
 static Stepper_PrepData_t prep;
 
+// Remaining time [ms] until stepper drivers get disabled. 0 = Nothing to do
+static volatile uint16_t idle_lock_cnt = 0;
+
 static float tim_ovr = 0;
 static uint8_t update_g96 = G96_UPDATE_CNT;
 
@@ -249,12 +252,18 @@ void Stepper_Init(void)
 }
 
 
-// Stepper state initialization. Cycle should only start if the st.cycle_start flag is
-// enabled. Startup init and limits call this function but shouldn't start the cycle.
-void Stepper_WakeUp(void)
+// Set stepper driver enable pin, considering invert setting
+static void Stepper_SetDriverState(bool enable)
 {
-    // Enable stepper drivers.
+    // Pin is active low by default
+    bool pin_state = !enable;
+
     if(BIT_IS_TRUE(settings.flags, BITFLAG_INVERT_ST_ENABLE))
+    {
+        pin_state = !pin_state;
+    }
+
+    if(pin_state)
     {
         GPIO_SetBits(GPIO_ENABLE_PORT, GPIO_ENABLE_PIN);
     }
@@ -262,6 +271,16 @@ void Stepper_WakeUp(void)
     {
         GPIO_ResetBits(GPIO_ENABLE_PORT, GPIO_ENABLE_PIN);
     }
+}
+
+
+// Stepper state initialization. Cycle should only start if the st.cycle_start flag is
+// enabled. Startup init and limits call this function but shouldn't start the cycle.
+void Stepper_WakeUp(void)
+{
+    // Cancel pending disable first, then enable stepper drivers.
+    idle_lock_cnt = 0;
+    Stepper_SetDriverState(true);
 
     // Give steppers some time to wake up
     Delay_ms(10);
@@ -275,7 +294,8 @@ void Stepper_WakeUp(void)
 }
 
 
-// Stepper shutdown
+// Stepper shutdown. Stops step generation immediately. Drivers are disabled after the idle lock time.
+// NOTE: Called from ISRs, therefore it must not wait for the idle lock time. See Stepper_IdleLockTick().
 void Stepper_Disable(uint8_t ovr_disable)
 {
     // Disable Stepper Driver Interrupt.
@@ -286,35 +306,50 @@ void Stepper_Disable(uint8_t ovr_disable)
     Stepper_PortResetISR();
 
     // Set stepper driver idle state, disabled or enabled, depending on settings and circumstances.
-    bool pin_state = false; // Keep enabled.
+    bool disable = (ovr_disable != 0);
+    uint16_t lock_time = 0;
 
     if(((settings.stepper_idle_lock_time != 0xFF) || sys_rt_exec_alarm || sys.state == STATE_SLEEP) && sys.state != STATE_HOMING)
     {
         // Force stepper dwell to lock axes for a defined amount of time to ensure the axes come to a complete
         // stop and not drift from residual inertial forces at the end of the last movement.
-        Delay_ms(settings.stepper_idle_lock_time);
-        pin_state = true; // Override. Disable steppers.
+        lock_time = settings.stepper_idle_lock_time;
+        disable = true; // Override. Disable steppers.
     }
 
-    if(ovr_disable)
-    {
-        // Disable
-        pin_state = true;
-    }
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
 
-    if(BIT_IS_TRUE(settings.flags, BITFLAG_INVERT_ST_ENABLE))
+    if(disable && (lock_time > 0))
     {
-        pin_state = !pin_state;
-    } // Apply pin invert.
-
-    if(pin_state)
-    {
-        GPIO_SetBits(GPIO_ENABLE_PORT, GPIO_ENABLE_PIN);
+        // Drivers are disabled by Stepper_IdleLockTick()
+        idle_lock_cnt = lock_time;
     }
     else
     {
-        GPIO_ResetBits(GPIO_ENABLE_PORT, GPIO_ENABLE_PIN);
+        idle_lock_cnt = 0;
+        Stepper_SetDriverState(!disable);
     }
+
+    __set_PRIMASK(primask);
+}
+
+
+// Disables stepper drivers after idle lock time has elapsed. Called every 1ms by SysTick.
+void Stepper_IdleLockTick(void)
+{
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+
+    if(idle_lock_cnt > 0)
+    {
+        if(--idle_lock_cnt == 0)
+        {
+            Stepper_SetDriverState(false);
+        }
+    }
+
+    __set_PRIMASK(primask);
 }
 
 

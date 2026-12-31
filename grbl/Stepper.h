@@ -29,8 +29,11 @@ void Stepper_Init(void);
 // Enable steppers, but cycle does not start unless called by motion control or realtime command.
 void Stepper_WakeUp(void);
 
-// Immediately disables steppers
+// Immediately stops steppers. Drivers are disabled after idle lock time
 void Stepper_Disable(uint8_t ovr_disable);
+
+// Handles idle lock time. Must be called every 1ms
+void Stepper_IdleLockTick(void);
 
 // Main ISR
 void Stepper_MainISR(void);

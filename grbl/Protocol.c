@@ -428,8 +428,9 @@ void Protocol_ExecRtSystem(void)
                 // Execute a feed hold with deceleration, if required. Then, suspend system.
                 if(rt_exec & EXEC_FEED_HOLD)
                 {
-                    // Block SAFETY_DOOR, JOG, and SLEEP states from changing to HOLD state.
-                    if(!(sys.state & (STATE_SAFETY_DOOR | STATE_JOG | STATE_SLEEP)))
+                    // Block SAFETY_DOOR, JOG, SLEEP and TOOL_CHANGE states from changing to HOLD state.
+                    // NOTE: Machine is already stopped during a tool change, which is confirmed with $T.
+                    if(!(sys.state & (STATE_SAFETY_DOOR | STATE_JOG | STATE_SLEEP | STATE_TOOL_CHANGE)))
                     {
                         sys.state = STATE_HOLD;
                     }

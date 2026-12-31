@@ -96,13 +96,16 @@ uint8_t Limits_GetState(bool held)
         limit_state &= ~(1 << Y1_LIMIT_BIT | 1 << Y2_LIMIT_BIT);
     }
 
-    uint8_t tmp_state = limit_state ^ last_state;
-    tmp_state &= limit_state;
-
     if (held)
     {
-        tmp_state = limit_state;
+        // Return current state only. Don't touch last_state, otherwise a pin change could be hidden
+        // from the edge detection in SysTick.
+        return limit_state;
     }
+
+    // Only report newly activated limits
+    uint8_t tmp_state = limit_state ^ last_state;
+    tmp_state &= limit_state;
 
     last_state = limit_state;
 
@@ -128,25 +131,56 @@ void Limit_PinChangeISR(void) // DEFAULT: Limit pin change interrupt process.
     // moves in the planner and serial buffers are all cleared and newly sent blocks will be
     // locked out until a homing cycle or a kill lock command. Allows the user to disable the hard
     // limit setting if their limits are constantly triggering after a reset and move their axes.
-    if(sys.state != STATE_ALARM)
+    if(sys.state != STATE_ALARM && BIT_IS_TRUE(sys.system_flags, BITFLAG_ENABLE_LIMITS))
     {
         if(!(sys_rt_exec_alarm))
         {
             if (BIT_IS_TRUE(settings.flags_ext, BITFLAG_FORCE_HARD_LIMIT_CHECK))
             {
-                Delay_ms(2);
+                // Re-read pin state without blocking delay; bouncing pins are handled by the
+                // BITFLAG_FORCE_HARD_LIMIT_CHECK path requiring an active level to act.
                 uint8_t lim = Limits_GetState(true);
 
                 // Check limit pin state.
                 if(lim)
                 {
-                    MC_Reset(); // Initiate system kill.
-                    System_SetExecAlarm(EXEC_ALARM_HARD_LIMIT); // Indicate hard limit critical event
+                    // Initiate system kill. Stops steppers and spindle immediately.
+                    // NOTE: Must be called before setting the alarm, because it sets its own alarm code.
+                    MC_Reset();
+                    // Indicate hard limit critical event
+#ifdef GRBL_COMPATIBLE
+                    System_SetExecAlarm(EXEC_ALARM_HARD_LIMIT);
+#else
+                    if(lim & BIT(X1_LIMIT_BIT))
+                    {
+                        System_SetExecAlarm(EXEC_ALARM_HARD_LIMIT_X1);
+                    }
+                    if(lim & BIT(X2_LIMIT_BIT))
+                    {
+                        System_SetExecAlarm(EXEC_ALARM_HARD_LIMIT_X2);
+                    }
+                    if(lim & BIT(Y1_LIMIT_BIT))
+                    {
+                        System_SetExecAlarm(EXEC_ALARM_HARD_LIMIT_Y1);
+                    }
+                    if(lim & BIT(Y2_LIMIT_BIT))
+                    {
+                        System_SetExecAlarm(EXEC_ALARM_HARD_LIMIT_Y2);
+                    }
+                    if(lim & BIT(Z1_LIMIT_BIT))
+                    {
+                        System_SetExecAlarm(EXEC_ALARM_HARD_LIMIT_Z1);
+                    }
+                    if(lim & BIT(Z2_LIMIT_BIT))
+                    {
+                        System_SetExecAlarm(EXEC_ALARM_HARD_LIMIT_Z2);
+                    }
+#endif
                 }
             }
             else
             {
-                // Initiate system kill.
+                // Initiate system kill. Stops steppers and spindle immediately.
                 MC_Reset();
                 // Indicate hard limit critical event
                 System_SetExecAlarm(EXEC_ALARM_HARD_LIMIT);

@@ -38,6 +38,8 @@ void TT_Init(void)
 
     if (!Settings_ReadToolTable(&tool_table))
     {
+        // Never use corrupted offsets
+        memset(&tool_table, 0, sizeof(tool_table));
         Report_StatusMessage(STATUS_TOOLS_READ_FAIL);
     }
 }

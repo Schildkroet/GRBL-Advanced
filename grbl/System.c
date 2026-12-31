@@ -131,7 +131,11 @@ uint8_t System_GetControlState(bool held)
         }*/
     }
 
-    last_state = pin;
+    // Only the edge detection (SysTick) is allowed to update last_state. Otherwise a pin change could be missed.
+    if(!held)
+    {
+        last_state = pin;
+    }
 
     return control_state;
 }
@@ -307,6 +311,12 @@ uint8_t System_ExecuteLine(char *line)
     case 'T':
         if(line[++char_counter] == 0)
         {
+            // Only valid while waiting for a tool change. Must not release alarm, hold or a running cycle.
+            if(sys.state != STATE_TOOL_CHANGE)
+            {
+                return STATUS_IDLE_ERROR;
+            }
+
             // Tool change by user finished. Continue execution
             System_ClearExecStateFlag(EXEC_TOOL_CHANGE);
             sys.state = STATE_IDLE;

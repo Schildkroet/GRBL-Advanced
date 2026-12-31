@@ -70,6 +70,7 @@
 
 #define STATUS_PROBE_ERROR                      39
 #define STATUS_TOOLS_READ_FAIL                  40
+#define STATUS_SETTING_WRITE_FAIL               41
 
 // Define Grbl alarm codes. Valid values (1-255). 0 is reserved.
 #define ALARM_HARD_LIMIT_ERROR          EXEC_ALARM_HARD_LIMIT

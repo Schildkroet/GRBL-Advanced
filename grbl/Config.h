@@ -265,10 +265,12 @@
 // Backlash Compensation
 #define ENABLE_BACKLASH_COMPENSATION            1 // true
 // Spread backlash correction across N sub-segments after reversal to reduce junction angle.
-// When the current segment is long enough (>= N * BACKLASH_SPLIT_SEGMENT_MM), MC_Line
-// automatically splits it so all N corrections are applied within that one call.
+// MC_Line splits the start of the move into up to N parts of BACKLASH_SPLIT_SEGMENT_MM. Shorter moves
+// use fewer parts, but the complete correction is always applied within that one move.
 #define BACKLASH_CORRECTION_SEGMENTS            5
 #define BACKLASH_SPLIT_SEGMENT_MM               0.04f
+// Moves shorter than one step trigger the correction only above this distance (float noise).
+#define BACKLASH_MIN_MOVE_MM                    0.0005f
 
 
 // Number of possible tools in tool table (Limited by EEPROM size)

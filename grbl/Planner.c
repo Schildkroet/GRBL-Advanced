@@ -101,15 +101,10 @@ uint8_t Planner_BufferLine(const float *target, const Planner_LineData_t *pl_dat
     block->condition = pl_data->condition;
     block->spindle_speed = pl_data->spindle_speed;
     block->line_number = pl_data->line_number;
-    block->backlash_motion = pl_data->backlash_motion;
-    for (uint8_t i = 0; i < N_LINEAR_AXIS; i++)
-        block->backlash_steps[i] = pl_data->backlash_steps[i];
 
     // Compute and store initial move distance data.
     int32_t target_steps[N_AXIS], position_steps[N_AXIS];
     float unit_vec[N_AXIS], delta_mm;
-    int32_t target_steps_orig[N_AXIS];
-    float unit_vec_orig[N_AXIS], delta_mm_orig;
     uint8_t idx;
 
     // Copy position data based on type of motion being planned.
@@ -165,18 +160,17 @@ uint8_t Planner_BufferLine(const float *target, const Planner_LineData_t *pl_dat
         }
 #else
         target_steps[idx] = lroundf(target[idx]*settings.steps_per_mm[idx]);
-        target_steps_orig[idx] = lroundf((target[idx] + pl_data->backlash[idx]) * settings.steps_per_mm[idx]);
+        if(idx < N_LINEAR_AXIS)
+        {
+            // Add backlash correction in whole steps, so rounding can't accumulate.
+            target_steps[idx] += pl_data->backlash_steps[idx];
+            block->backlash_steps[idx] = labs(pl_data->backlash_steps[idx]);
+        }
         block->steps[idx] = labs(target_steps[idx]-position_steps[idx]);
         block->step_event_count = max(block->step_event_count, block->steps[idx]);
-        // Recompute backlash_steps from the rounded integer targets to eliminate rounding split
-        // error: lroundf(a+b)*spm != lroundf(a*spm) + lroundf(b*spm), causing sys_position drift.
-        if (block->backlash_motion & BIT(idx))
-            block->backlash_steps[idx] = labs(target_steps[idx] - target_steps_orig[idx]);
         delta_mm = (target_steps[idx] - position_steps[idx])/settings.steps_per_mm[idx];
-        delta_mm_orig = (target_steps_orig[idx] - position_steps[idx]) / settings.steps_per_mm[idx];
 #endif
         unit_vec[idx] = delta_mm; // Store unit vector numerator
-        unit_vec_orig[idx] = delta_mm_orig;
 
         // Set direction bits. Bit enabled always means direction is negative.
         if(delta_mm < 0.0)
@@ -285,19 +279,18 @@ uint8_t Planner_BufferLine(const float *target, const Planner_LineData_t *pl_dat
         Planner_ComputeProfileParams(block, nominal_speed, planner.previous_nominal_speed);
         planner.previous_nominal_speed = nominal_speed;
 
-        if(block->backlash_motion == 0)
+        // Update previous path unit_vector and planner position.
+        // NOTE: The unit vector includes the backlash correction, because it is the real motor motion.
+        memcpy(planner.previous_unit_vec, unit_vec, sizeof(unit_vec));  // pl.previous_unit_vec[] = unit_vec[]
+        memcpy(planner.position, target_steps, sizeof(target_steps));   // pl.position[] = target_steps[]
+
+#ifndef COREXY
+        // Backlash correction is not part of the position
+        for(idx = 0; idx < N_LINEAR_AXIS; idx++)
         {
-            // Update previous path unit_vector and planner position.
-            memcpy(planner.previous_unit_vec, unit_vec, sizeof(unit_vec));  // pl.previous_unit_vec[] = unit_vec[]
-            memcpy(planner.position, target_steps, sizeof(target_steps));   // pl.position[] = target_steps[]
+            planner.position[idx] -= pl_data->backlash_steps[idx];
         }
-        else
-        {
-            // Block contains backlash compensation data, which must be excluded from planner
-            // Update previous path unit_vector and planner position.
-            memcpy(planner.previous_unit_vec, unit_vec_orig, sizeof(unit_vec_orig));
-            memcpy(planner.position, target_steps_orig, sizeof(target_steps_orig));
-        }
+#endif
 
         // New block is all set. Update buffer head and next buffer head indices.
         block_buffer_head = next_buffer_head;

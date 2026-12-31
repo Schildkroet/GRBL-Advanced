@@ -39,7 +39,11 @@
 
 void MC_Init(void);
 
+// Sync backlash compensation to executed position. Call after queued motions were discarded.
 void MC_SyncBacklashPosition(void);
+
+// Set backlash state of axes which have been homed.
+void MC_SetBacklashHomed(uint8_t cycle_mask);
 
 // Execute linear motion in absolute millimeter coordinates. Feed rate given in millimeters/second
 // unless invert_feed_rate is true. Then the feed_rate means that the motion should be completed in

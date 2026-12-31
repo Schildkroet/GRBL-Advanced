@@ -472,8 +472,9 @@ void Limits_GoHome(uint8_t cycle_mask)
         }
     }
 
-    // Necessary for backlash compensation
-    MC_Init();
+    // Necessary for backlash compensation. Only the homed axes have a new lash state.
+    MC_SetBacklashHomed(cycle_mask);
+    MC_SyncBacklashPosition();
 
     // Return step control to normal operation.
     sys.step_control = STEP_CONTROL_NORMAL_OP;

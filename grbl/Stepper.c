@@ -107,7 +107,6 @@ typedef struct
     uint8_t amass_level;    // Indicates AMASS level for the ISR to execute this segment
     uint8_t spindle_pwm;
 
-    uint8_t backlash_motion;
     int32_t backlash_steps[N_LINEAR_AXIS];
     float   current_speed;  // mm/min at segment computation time; used by GetRealtimeRate
 } Stepper_Segment_t;
@@ -189,6 +188,10 @@ static Stepper_PrepData_t prep;
 
 // Remaining time [ms] until stepper drivers get disabled. 0 = Nothing to do
 static volatile uint16_t idle_lock_cnt = 0;
+
+// Executed backlash state [steps] of each axis. See MotionControl.c
+// NOTE: Not part of st, because it must survive a stepper reset.
+static volatile int32_t backlash_exec[N_LINEAR_AXIS] = {0};
 
 static float tim_ovr = 0;
 static uint8_t update_g96 = G96_UPDATE_CNT;
@@ -350,6 +353,18 @@ void Stepper_IdleLockTick(void)
     }
 
     __set_PRIMASK(primask);
+}
+
+
+int32_t Stepper_GetBacklashState(uint8_t axis)
+{
+    return backlash_exec[axis];
+}
+
+
+void Stepper_SetBacklashState(uint8_t axis, int32_t state)
+{
+    backlash_exec[axis] = state;
 }
 
 
@@ -632,7 +647,13 @@ void Stepper_MainISR(void)
         st.counter_x -= st.exec_block->step_event_count;
 
         if(st.bl_remaining[X_AXIS] > 0)
+        {
             st.bl_remaining[X_AXIS]--;
+            if(st.exec_block->direction_bits & (1 << X_DIRECTION_BIT))
+                backlash_exec[X_AXIS]--;
+            else
+                backlash_exec[X_AXIS]++;
+        }
         else
         {
             if(st.exec_block->direction_bits & (1 << X_DIRECTION_BIT))
@@ -650,7 +671,13 @@ void Stepper_MainISR(void)
         st.counter_y -= st.exec_block->step_event_count;
 
         if(st.bl_remaining[Y_AXIS] > 0)
+        {
             st.bl_remaining[Y_AXIS]--;
+            if(st.exec_block->direction_bits & (1 << Y_DIRECTION_BIT))
+                backlash_exec[Y_AXIS]--;
+            else
+                backlash_exec[Y_AXIS]++;
+        }
         else
         {
             if(st.exec_block->direction_bits & (1 << Y_DIRECTION_BIT))
@@ -668,7 +695,13 @@ void Stepper_MainISR(void)
         st.counter_z -= st.exec_block->step_event_count;
 
         if(st.bl_remaining[Z_AXIS] > 0)
+        {
             st.bl_remaining[Z_AXIS]--;
+            if(st.exec_block->direction_bits & (1 << Z_DIRECTION_BIT))
+                backlash_exec[Z_AXIS]--;
+            else
+                backlash_exec[Z_AXIS]++;
+        }
         else
         {
             if(st.exec_block->direction_bits & (1 << Z_DIRECTION_BIT))
@@ -685,13 +718,10 @@ void Stepper_MainISR(void)
         st.step_outbits |= (1<<A_STEP_BIT);
         st.counter_a -= st.exec_block->step_event_count;
 
-        if(!(st.exec_segment->backlash_motion & BIT(A_AXIS)))
-        {
-            if(st.exec_block->direction_bits & (1<<A_DIRECTION_BIT))
-                sys_position[A_AXIS]--;
-            else
-                sys_position[A_AXIS]++;
-        }
+        if(st.exec_block->direction_bits & (1<<A_DIRECTION_BIT))
+            sys_position[A_AXIS]--;
+        else
+            sys_position[A_AXIS]++;
     }
 
     st.counter_b += st.steps[B_AXIS];
@@ -701,13 +731,10 @@ void Stepper_MainISR(void)
         st.step_outbits |= (1<<B_STEP_BIT);
         st.counter_b -= st.exec_block->step_event_count;
 
-        if(!(st.exec_segment->backlash_motion & BIT(B_AXIS)))
-        {
-            if(st.exec_block->direction_bits & (1<<B_DIRECTION_BIT))
-                sys_position[B_AXIS]--;
-            else
-                sys_position[B_AXIS]++;
-        }
+        if(st.exec_block->direction_bits & (1<<B_DIRECTION_BIT))
+            sys_position[B_AXIS]--;
+        else
+            sys_position[B_AXIS]++;
     }
 
     // During a homing cycle, lock out and prevent desired axes from moving.
@@ -1166,13 +1193,6 @@ void Stepper_PrepareBuffer(void)
         // Set new segment to point to the current segment data block.
         prep_segment->st_block_index = prep.st_block_index;
 
-        prep_segment->backlash_motion = pl_block->backlash_motion;
-        for (uint8_t i = 0; i < N_LINEAR_AXIS; i++)
-        {
-            prep_segment->backlash_steps[i] = pl_block->backlash_steps[i];
-            pl_block->backlash_steps[i] = 0; // consume: only first segment of this block gets the count
-        }
-
         /*------------------------------------------------------------------------------------
         Compute the average velocity of this new segment by determining the total distance
         traveled over the segment time DT_SEGMENT. The following code first attempts to create
@@ -1376,6 +1396,13 @@ void Stepper_PrepareBuffer(void)
 #endif
                 return; // Segment not generated, but current step data still retained.
             }
+        }
+
+        // Segment will be executed from here on. Only the first segment of a block gets the correction steps.
+        for(uint8_t i = 0; i < N_LINEAR_AXIS; i++)
+        {
+            prep_segment->backlash_steps[i] = pl_block->backlash_steps[i];
+            pl_block->backlash_steps[i] = 0;
         }
 
         // Compute segment step rate. Since steps are integers and mm distances traveled are not,

@@ -76,8 +76,7 @@ typedef struct
     // Stored spindle speed data used by spindle overrides and resuming methods.
     float spindle_speed;    // Block spindle speed. Copied from pl_line_data.
 
-    uint8_t backlash_motion;
-    int32_t backlash_steps[N_LINEAR_AXIS];
+    int32_t backlash_steps[N_LINEAR_AXIS]; // Correction steps in this block (absolute). Not part of position.
 } Planner_Block_t;
 
 
@@ -89,9 +88,7 @@ typedef struct
     uint8_t condition;        // Bitflag variable to indicate planner conditions. See defines above.
     int32_t line_number;      // Desired line number to report when executing.
 
-    uint8_t backlash_motion;
-    float backlash[N_AXIS];
-    int32_t backlash_steps[N_LINEAR_AXIS];
+    int32_t backlash_steps[N_LINEAR_AXIS]; // Signed correction steps, added to the target. Set by MC_Line.
 } Planner_LineData_t;
 
 

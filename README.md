@@ -4,11 +4,11 @@
 [![Build](https://github.com/Schildkroet/GRBL-Advanced/workflows/Build%20Binary/badge.svg)](https://github.com/Schildkroet/GRBL-Advanced/actions)
 
 ***
-Grbl-Advanced is a no-compromise, high performance, low cost alternative for CNC milling. This version of Grbl-Advanced runs on a STM32F411 Nucleo Board.
+Grbl-Advanced is a no-compromise, high performance, low cost alternative for CNC milling. This version of Grbl-Advanced runs on STM32F411 and STM32F446 Nucleo Boards.
 
 It accepts standards-compliant g-code and has been tested with the output of several CAM tools with no problems. Arcs, circles and helical motion are fully supported, as well as, all other primary g-code commands. Macro functions, variables, and most canned cycles are not supported, but we think GUIs can do a much better job at translating them into straight g-code anyhow.
 
-Grbl-Advanced includes full acceleration management with look ahead. That means the controller will look up to 16 motions into the future and plan its velocities ahead to deliver smooth acceleration and jerk-free cornering.
+Grbl-Advanced includes full acceleration management with look ahead. That means the controller will look up to 63 motions into the future and plan its velocities ahead to deliver smooth acceleration and jerk-free cornering.
 
 * Built on the wonderful Grbl v1.1 (2017) firmware written by Sungeun "Sonny" Jeon, Ph.D. (USA).
 
@@ -16,12 +16,18 @@ Grbl-Advanced includes full acceleration management with look ahead. That means 
 
 ### Extras:
 #### Backlash Compensation:
-Backlash compensation enabled by default.
-Edit defaults.h to your needs.
+Backlash compensation is enabled by default. Set the measured backlash of each axis to your needs (default values are in defaults.h). An axis with a value of 0 is not compensated.
 
+* $37=(0 = Disable; 1 = Enable backlash compensation)
 * $140=(X Backlash [mm])
 * $141=(Y Backlash [mm])
 * $142=(Z Backlash [mm])
+* $143=(A Backlash [°])
+* $144=(B Backlash [°])
+
+The complete correction is applied at the start of the move that reverses an axis. It is not part of the reported position. Home the machine after power-up, because the position within the backlash is unknown until then.
+
+**CoreXY:** Backlash is compensated per motor, because it is located in the drives: $140 = Motor A (X+Y), $141 = Motor B (X-Y).
 
 #### Canned Drill Cycles (G81-G83):
 Added Canned Drill Cycles G81-G83 as additional features. 
@@ -46,7 +52,10 @@ G33 / G76 (Requires rotary encoder)
 Uses Dynamic TLO when $14 = (2 or 3)
 
 #### I2C EEPROM
-Added support for external 1Kb EEPROM (e.g. ST M24C08). Enable 'USE_EXT_EEPROM' in Config.h.
+Added support for external 8 Kbit (1 KB) EEPROM (e.g. ST M24C08). Disabled by default. To enable it, set 'USE_EXT_EEPROM' to 1 in Config.h or pass it to make (see [Linux](#linux)).
+
+**Note:** Settings are not copied between internal flash and EEPROM. Save your settings ($$) before switching.
+
 ![EEPROM](https://github.com/Schildkroet/GRBL-Advanced/blob/software/doc/eeprom.png?raw=true)
 
 #### ETHERNET Support
@@ -56,6 +65,8 @@ Use [Candle 2](https://github.com/Schildkroet/Candle2) as control interface.
 
 #### Attention
 By default, settings are stored in internal flash memory in last sector. First startup takes about 5-10sec to write all settings.
+
+The firmware expects an 8 MHz external clock (HSE). If it doesn't start, the internal oscillator (HSI) is used instead, which is less accurate (about 1%). For a different crystal, HSE_VALUE (stm32f4xx.h) and PLL_M (system_stm32f4xx.c) must be changed together, otherwise the MCU runs at the wrong speed.
 
 ***
 
@@ -90,7 +101,7 @@ By default, settings are stored in internal flash memory in last sector. First s
 * Flash HEX created in bin/Release
 
 #### Linux
-* Download [GNU ARM Embedded Toolchain](https://developer.arm.com/open-source/gnu-toolchain/gnu-rm) and unpack it to /opt. In makefile update path to toolchain.
+* Download [Arm GNU Toolchain](https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads) (tested with 13.2.Rel1, arm-none-eabi) and unpack it to /opt. If you use another version, update the path (GCC_BASE) in the Makefile.
 * Run following commands:
 ```
 sudo apt install build-essential stlink-tools
@@ -104,6 +115,11 @@ make target=F446
 make target=F411
 
 make flash
+```
+* Build for F446 with external EEPROM:
+```
+make clean
+make target=F446 DEFINES="-DSTM32F446xx -DSTM32F446RE -DUSE_EXT_EEPROM=1"
 ```
 
 ***

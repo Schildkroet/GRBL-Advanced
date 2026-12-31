@@ -1378,6 +1378,13 @@ void Stepper_PrepareBuffer(void)
         float step_dist_remaining = prep.step_per_mm*mm_remaining; // Convert mm_remaining to steps
         float n_steps_remaining = ceilf(step_dist_remaining); // Round-up current steps remaining
         float last_n_steps_remaining = ceilf(prep.steps_remaining); // Round-up last steps remaining
+        // If a feed hold ends without any movement, round-off can result in one step more than before.
+        // Must not become negative, because n_step is unsigned and would result in 65535 steps.
+        if(n_steps_remaining > last_n_steps_remaining)
+        {
+            n_steps_remaining = last_n_steps_remaining;
+        }
+
         prep_segment->n_step = last_n_steps_remaining-n_steps_remaining; // Compute number of steps to execute.
 
         // Bail if we are at the end of a feed hold and don't have a step to execute.
